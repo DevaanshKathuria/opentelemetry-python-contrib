@@ -1,0 +1,34 @@
+name: Validate gRPC callable hooks
+
+on:
+  push:
+    branches: [ci/grpc-callable-hook-validation]
+
+permissions:
+  contents: read
+
+jobs:
+  grpc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: '3.11'
+            tox: py311-test-instrumentation-grpc-0-wrapt1
+          - python: '3.14'
+            tox: py314-test-instrumentation-grpc-1-wrapt2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 3146efe705716c0c5aa395986c5f7d8723072f0b
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      - name: Install tox
+        run: uv sync --locked --only-group tox
+      - name: Run complete gRPC suite
+        run: uv run --no-sync tox -e ${{ matrix.tox }} -- -ra
