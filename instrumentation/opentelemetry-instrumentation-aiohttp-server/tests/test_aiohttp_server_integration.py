@@ -9,6 +9,8 @@ from http import HTTPStatus
 import aiohttp
 import pytest
 import pytest_asyncio
+from aiohttp.web import Application as WebApplication
+from aiohttp.web_app import Application as WebAppApplication
 from multidict import CIMultiDict
 from pytest_aiohttp.plugin import AiohttpClient
 
@@ -1270,3 +1272,75 @@ async def test_generic_exception_records_error_new_semconv(
     assert span.events[0].attributes["exception.type"] == exception_class.__qualname__
 
     AioHttpServerInstrumentor().uninstrument()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "app_factory",
+    [
+        pytest.param(lambda: aiohttp.web.Application(), id="web.Application"),
+        pytest.param(
+            lambda: WebApplication(),
+            id="from aiohttp.web import Application",
+        ),
+        pytest.param(
+            lambda: WebAppApplication(),
+            id="from aiohttp.web_app import Application",
+        ),
+        pytest.param(
+            lambda: aiohttp.web_app.Application(),
+            id="web_app.Application",
+        ),
+    ],
+)
+async def test_application_import_variants(test_base: TestBase, aiohttp_server, app_factory):
+    AioHttpServerInstrumentor().instrument()
+    try:
+        app = app_factory()
+        app.router.add_get("/test", default_handler)
+        server = await aiohttp_server(app)
+
+        url = f"http://{server.host}:{server.port}/test"
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url) as response:
+                assert response.status == 200
+
+        spans = test_base.get_finished_spans()
+        assert len(spans) == 1
+        assert spans[0].name == "GET /test"
+    finally:
+        AioHttpServerInstrumentor().uninstrument()
+
+
+@pytest.mark.asyncio
+async def test_application_tuple_middlewares_and_uninstrument(test_base: TestBase, aiohttp_server):
+    called = []
+
+    @aiohttp.web.middleware
+    async def custom_middleware(request, handler):
+        called.append(request.path)
+        return await handler(request)
+
+    AioHttpServerInstrumentor().instrument()
+    try:
+        app = WebApplication(middlewares=(custom_middleware,))
+        app.router.add_get("/test", default_handler)
+        server = await aiohttp_server(app)
+
+        url = f"http://{server.host}:{server.port}/test"
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url) as response:
+                assert response.status == 200
+
+        assert called == ["/test"]
+        assert len(test_base.get_finished_spans()) == 1
+    finally:
+        AioHttpServerInstrumentor().uninstrument()
+
+    uninstrumented_app = WebApplication()
+    uninstrumented_app.router.add_get("/after", default_handler)
+    server = await aiohttp_server(uninstrumented_app)
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"http://{server.host}:{server.port}/after") as response:
+            assert response.status == 200
+    assert len(test_base.get_finished_spans()) == 1

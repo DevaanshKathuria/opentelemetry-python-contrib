@@ -149,8 +149,9 @@ from __future__ import annotations
 
 from timeit import default_timer
 
-from aiohttp import web
+from aiohttp import web, web_app
 from multidict import CIMultiDictProxy
+from wrapt import wrap_function_wrapper
 
 from opentelemetry import metrics, trace
 from opentelemetry.instrumentation._semconv import (
@@ -181,6 +182,7 @@ from opentelemetry.instrumentation.aiohttp_server.version import __version__
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.utils import (
     is_http_instrumentation_enabled,
+    unwrap,
 )
 from opentelemetry.propagate import extract
 from opentelemetry.propagators.textmap import Getter
@@ -584,13 +586,18 @@ class AioHttpServerInstrumentor(BaseInstrumentor):
             description="Number of active HTTP server requests.",
         )
 
-        self._original_app = web.Application
+        _middleware = create_aiohttp_middleware(tracer_provider=tracer_provider)
 
-        _InstrumentedApplication = create_instrumented_application(tracer_provider=tracer_provider)
-        web.Application = _InstrumentedApplication
+        def _wrapped_init(wrapped, instance, args, kwargs):
+            middlewares = list(kwargs.get("middlewares") or ())
+            middlewares.insert(0, _middleware)
+            kwargs["middlewares"] = middlewares
+            return wrapped(*args, **kwargs)
+
+        wrap_function_wrapper(web_app.Application, "__init__", _wrapped_init)
 
     def _uninstrument(self, **kwargs):
-        web.Application = self._original_app
+        unwrap(web_app.Application, "__init__")
 
     def instrumentation_dependencies(self):
         return _instruments
